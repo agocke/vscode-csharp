@@ -1,9 +1,9 @@
 {
-  "name": "csharp",
+  "name": "csharp-bazel",
   "publisher": "ms-dotnettools",
-  "version": "42.42.42-placeholder",
-  "description": "Base language support for C#",
-  "displayName": "C#",
+  "version": "0.1.0",
+  "description": "C# language support with Bazel workspace integration",
+  "displayName": "C# (Bazel)",
   "author": "Microsoft Corporation",
   "license": "SEE LICENSE IN RuntimeLicenses/license.txt",
   "qna": "https://github.com/dotnet/vscode-csharp/issues",

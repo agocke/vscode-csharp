@@ -8,6 +8,39 @@ import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 import { detectBazelWorkspace, getBazelSettings } from '../../../src/lsptoolshost/workspace/bazelWorkspaceDetector';
 import { getWorkspaceConfiguration } from '../../fakes';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mockJoinPath(): () => void {
+    // The vscode mock doesn't include Uri.joinPath, so we add it directly
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const uriObj = vscode.Uri as any;
+    const original = uriObj.joinPath;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    uriObj.joinPath = (base: any, ...segments: string[]) => {
+        const joined = [base.fsPath, ...segments].join('/');
+        return { fsPath: joined, path: joined } as vscode.Uri;
+    };
+    return () => {
+        if (original) {
+            uriObj.joinPath = original;
+        } else {
+            delete uriObj.joinPath;
+        }
+    };
+}
+
+function mockFsStat(existingFiles: string[]): void {
+    const mockFs = {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        stat: jest.fn<any>().mockImplementation(async (uri: vscode.Uri) => {
+            if (existingFiles.some((f) => uri.fsPath.endsWith(f))) {
+                return Promise.resolve({} as vscode.FileStat);
+            }
+            return Promise.reject(new Error('Not found'));
+        }),
+    };
+    Object.defineProperty(vscode.workspace, 'fs', { value: mockFs, configurable: true });
+}
+
 describe('Bazel Workspace Detector', () => {
     let mockConfig: vscode.WorkspaceConfiguration;
 
@@ -55,31 +88,13 @@ describe('Bazel Workspace Detector', () => {
             };
             jest.replaceProperty(vscode.workspace, 'workspaceFolders', [workspaceFolder]);
 
-            // Mock vscode.Uri.joinPath to return a URI
-            const mockJoinPath = jest.spyOn(vscode.Uri, 'joinPath' as any).mockImplementation(
-                (_base: vscode.Uri, ...pathSegments: string[]) => {
-                    const joined = [_base.fsPath, ...pathSegments].join('/');
-                    return { fsPath: joined, path: joined } as vscode.Uri;
-                }
-            );
-
-            // Mock vscode.workspace.fs.stat to succeed for MODULE.bazel
-            const mockFs = {
-                stat: jest.fn<(uri: vscode.Uri) => Promise<vscode.FileStat>>().mockImplementation(
-                    (uri: vscode.Uri) => {
-                        if (uri.fsPath.endsWith('MODULE.bazel')) {
-                            return Promise.resolve({} as vscode.FileStat);
-                        }
-                        return Promise.reject(new Error('Not found'));
-                    }
-                ),
-            };
-            Object.defineProperty(vscode.workspace, 'fs', { value: mockFs, configurable: true });
+            const restoreJoinPath = mockJoinPath();
+            mockFsStat(['MODULE.bazel']);
 
             const result = await detectBazelWorkspace();
             expect(result).toEqual('/my/workspace');
 
-            mockJoinPath.mockRestore();
+            restoreJoinPath();
         });
 
         test('returns workspace root when WORKSPACE file exists (no MODULE.bazel)', async () => {
@@ -92,30 +107,14 @@ describe('Bazel Workspace Detector', () => {
             };
             jest.replaceProperty(vscode.workspace, 'workspaceFolders', [workspaceFolder]);
 
-            const mockJoinPath = jest.spyOn(vscode.Uri, 'joinPath' as any).mockImplementation(
-                (_base: vscode.Uri, ...pathSegments: string[]) => {
-                    const joined = [_base.fsPath, ...pathSegments].join('/');
-                    return { fsPath: joined, path: joined } as vscode.Uri;
-                }
-            );
-
-            // Only WORKSPACE exists, not MODULE.bazel or WORKSPACE.bazel
-            const mockFs = {
-                stat: jest.fn<(uri: vscode.Uri) => Promise<vscode.FileStat>>().mockImplementation(
-                    (uri: vscode.Uri) => {
-                        if (uri.fsPath.endsWith('/WORKSPACE') && !uri.fsPath.endsWith('.bazel')) {
-                            return Promise.resolve({} as vscode.FileStat);
-                        }
-                        return Promise.reject(new Error('Not found'));
-                    }
-                ),
-            };
-            Object.defineProperty(vscode.workspace, 'fs', { value: mockFs, configurable: true });
+            const restoreJoinPath = mockJoinPath();
+            // Only WORKSPACE exists (ends with '/WORKSPACE', not '.bazel')
+            mockFsStat(['/WORKSPACE']);
 
             const result = await detectBazelWorkspace();
             expect(result).toEqual('/my/workspace');
 
-            mockJoinPath.mockRestore();
+            restoreJoinPath();
         });
 
         test('returns undefined when no Bazel marker files exist', async () => {
@@ -128,25 +127,13 @@ describe('Bazel Workspace Detector', () => {
             };
             jest.replaceProperty(vscode.workspace, 'workspaceFolders', [workspaceFolder]);
 
-            const mockJoinPath = jest.spyOn(vscode.Uri, 'joinPath' as any).mockImplementation(
-                (_base: vscode.Uri, ...pathSegments: string[]) => {
-                    const joined = [_base.fsPath, ...pathSegments].join('/');
-                    return { fsPath: joined, path: joined } as vscode.Uri;
-                }
-            );
-
-            // No marker files exist
-            const mockFs = {
-                stat: jest.fn<(uri: vscode.Uri) => Promise<vscode.FileStat>>().mockRejectedValue(
-                    new Error('Not found')
-                ),
-            };
-            Object.defineProperty(vscode.workspace, 'fs', { value: mockFs, configurable: true });
+            const restoreJoinPath = mockJoinPath();
+            mockFsStat([]); // No files exist
 
             const result = await detectBazelWorkspace();
             expect(result).toBeUndefined();
 
-            mockJoinPath.mockRestore();
+            restoreJoinPath();
         });
     });
 
