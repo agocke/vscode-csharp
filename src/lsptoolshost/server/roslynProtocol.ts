@@ -339,6 +339,20 @@ export namespace OpenProjectNotification {
     export const type = new NotificationType<OpenProjectParams>(method);
 }
 
+export interface OpenBazelWorkspaceParams {
+    workspaceRoot: string;
+    bazelPath?: string;
+    config?: string;
+    targets?: string[];
+    startupFlags?: string[];
+}
+
+export namespace OpenBazelWorkspaceNotification {
+    export const method = 'bazel/openWorkspace';
+    export const messageDirection: MessageDirection = MessageDirection.clientToServer;
+    export const type = new NotificationType<OpenBazelWorkspaceParams>(method);
+}
+
 export namespace BuildOnlyDiagnosticIdsRequest {
     export const method = 'workspace/buildOnlyDiagnosticIds';
     export const messageDirection: MessageDirection = MessageDirection.clientToServer;

@@ -730,7 +730,11 @@
     "onLanguage:csharp",
     "onCommand:o.showOutput",
     "onCommand:omnisharp.registerLanguageMiddleware",
-    "workspaceContains:**/*.{csproj,csx,cake}"
+    "workspaceContains:**/*.{csproj,csx,cake}",
+    "workspaceContains:**/BUILD.bazel",
+    "workspaceContains:MODULE.bazel",
+    "workspaceContains:WORKSPACE",
+    "workspaceContains:WORKSPACE.bazel"
   ],
   "contributes": {
     "themes": [
@@ -1596,7 +1600,46 @@
         }
       },
       {
-        "title": "Razor",
+        "title": "Bazel",
+        "id": "ms-dotnettools.csharp.bazel",
+        "order": 10,
+        "properties": {
+          "dotnet.bazel.enabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Enable Bazel workspace support. When enabled, the extension will look for Bazel workspaces (MODULE.bazel/WORKSPACE) and load C# projects from Bazel build targets instead of MSBuild."
+          },
+          "dotnet.bazel.path": {
+            "type": "string",
+            "default": "bazel",
+            "description": "Path to the Bazel binary."
+          },
+          "dotnet.bazel.config": {
+            "type": "string",
+            "default": null,
+            "description": "Bazel --config flag to use when querying build targets (e.g., 'opt', 'dbg')."
+          },
+          "dotnet.bazel.targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "//..."
+            ],
+            "description": "Bazel target patterns to query for CSharpCompile actions."
+          },
+          "dotnet.bazel.startupFlags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Additional Bazel startup flags to pass before the aquery command."
+          }
+        }
+      },
+      {
         "id": "ms-dotnettools.csharp.razor",
         "order": 10,
         "properties": {

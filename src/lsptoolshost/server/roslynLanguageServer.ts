@@ -53,6 +53,7 @@ import { TelemetryEventNames } from '../../shared/telemetryEventNames';
 import { getProfilingEnvVars } from '../logging/profiling';
 import { getServerPath } from '../activate';
 import { UriConverter } from '../utils/uriConverter';
+import { detectBazelWorkspace, getBazelSettings } from '../workspace/bazelWorkspaceDetector';
 import { ProjectContextFeature } from '../projectContext/projectContextFeature';
 
 // Flag indicating if C# Devkit was installed the last time we activated.
@@ -79,6 +80,9 @@ export class RoslynLanguageServer {
 
     /** The project files previously opened; we hold onto this for the same reason as _solutionFile. */
     private _projectFiles: vscode.Uri[] = new Array<vscode.Uri>();
+
+    /** The Bazel workspace root, if we opened a Bazel workspace instead of a solution. */
+    private _bazelWorkspaceRoot: string | undefined;
 
     public readonly _onAutoInsertFeature: OnAutoInsertFeature;
     public readonly _projectContextFeature: ProjectContextFeature;
@@ -377,7 +381,9 @@ export class RoslynLanguageServer {
     }
 
     public workspaceDisplayName(): string {
-        if (this._solutionFile !== undefined) {
+        if (this._bazelWorkspaceRoot !== undefined) {
+            return vscode.l10n.t('Bazel Workspace');
+        } else if (this._solutionFile !== undefined) {
             return path.basename(this._solutionFile.fsPath);
         } else if (this._projectFiles?.length > 0) {
             return vscode.l10n.t('Workspace projects');
@@ -498,18 +504,36 @@ export class RoslynLanguageServer {
     public async openSolution(solutionFile: vscode.Uri): Promise<void> {
         this._solutionFile = solutionFile;
         this._projectFiles = [];
+        this._bazelWorkspaceRoot = undefined;
         await this.sendOpenSolutionAndProjectsNotifications();
     }
 
     public async openProjects(projectFiles: vscode.Uri[]): Promise<void> {
         this._solutionFile = undefined;
         this._projectFiles = projectFiles;
+        this._bazelWorkspaceRoot = undefined;
+        await this.sendOpenSolutionAndProjectsNotifications();
+    }
+
+    public async openBazelWorkspace(workspaceRoot: string): Promise<void> {
+        this._solutionFile = undefined;
+        this._projectFiles = [];
+        this._bazelWorkspaceRoot = workspaceRoot;
         await this.sendOpenSolutionAndProjectsNotifications();
     }
 
     private async sendOpenSolutionAndProjectsNotifications(): Promise<void> {
         if (this._languageClient.isRunning()) {
-            if (this._solutionFile !== undefined) {
+            if (this._bazelWorkspaceRoot !== undefined) {
+                const bazelSettings = getBazelSettings();
+                await this._languageClient.sendNotification(RoslynProtocol.OpenBazelWorkspaceNotification.type, {
+                    workspaceRoot: this._bazelWorkspaceRoot,
+                    bazelPath: bazelSettings.bazelPath,
+                    config: bazelSettings.config,
+                    targets: bazelSettings.targets,
+                    startupFlags: bazelSettings.startupFlags,
+                });
+            } else if (this._solutionFile !== undefined) {
                 const protocolUri = this._languageClient.clientOptions.uriConverters!.code2Protocol(this._solutionFile);
                 await this._languageClient.sendNotification(RoslynProtocol.OpenSolutionNotification.type, {
                     solution: protocolUri,
@@ -555,6 +579,13 @@ export class RoslynLanguageServer {
     }
 
     private async openDefaultSolutionOrProjects(): Promise<void> {
+        // Check for Bazel workspace first (opt-in via dotnet.bazel.enabled)
+        const bazelWorkspaceRoot = await detectBazelWorkspace();
+        if (bazelWorkspaceRoot !== undefined) {
+            await this.openBazelWorkspace(bazelWorkspaceRoot);
+            return;
+        }
+
         // If Dev Kit isn't installed, then we are responsible for picking the solution to open, assuming the user hasn't explicitly
         // disabled it.
         const defaultSolution = commonOptions.defaultSolution;
