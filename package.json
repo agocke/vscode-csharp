@@ -81,6 +81,8 @@
     "omnisharptest:integration": "npm run packageDev && npx ts-node tasks/tests/omnisharptestIntegration.ts",
     "omnisharptest:unit": "npm run compileDev && npx ts-node tasks/tests/omnisharptestUnit.ts",
     "package": "npm run compile && npm run signJs && node esbuild.js --production",
+    "package:bazel": "npm run bundleBazelServer && npm run compile && node esbuild.js --production && npx @vscode/vsce package -o csharp-bazel.vsix",
+    "bundleBazelServer": "npx ts-node tasks/packaging/bundleBazelServer.ts",
     "packageDev": "npm run compileDev && node esbuild.js",
     "prepare": "npm run installDependencies",
     "profiling": "npm run package && npx ts-node tasks/profiling/profiling.ts",
