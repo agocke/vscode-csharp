@@ -5,41 +5,21 @@
 
 import * as vscode from 'vscode';
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
-import { detectBazelWorkspace, getBazelSettings } from '../../../src/lsptoolshost/workspace/bazelWorkspaceDetector';
+import {
+    detectBazelWorkspace,
+    getBazelSettings,
+    findBazelPackageForFile,
+} from '../../../src/lsptoolshost/workspace/bazelWorkspaceDetector';
 import { getWorkspaceConfiguration } from '../../fakes';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function mockJoinPath(): () => void {
-    // The vscode mock doesn't include Uri.joinPath, so we add it directly
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const uriObj = vscode.Uri as any;
-    const original = uriObj.joinPath;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    uriObj.joinPath = (base: any, ...segments: string[]) => {
-        const joined = [base.fsPath, ...segments].join('/');
-        return { fsPath: joined, path: joined } as vscode.Uri;
-    };
-    return () => {
-        if (original) {
-            uriObj.joinPath = original;
-        } else {
-            delete uriObj.joinPath;
-        }
-    };
-}
+// Mock the fs module so we can control existsSync
+jest.mock('fs', () => ({
+    ...jest.requireActual<typeof import('fs')>('fs'),
+    existsSync: jest.fn<(p: string | Buffer | URL) => boolean>().mockReturnValue(false),
+}));
 
-function mockFsStat(existingFiles: string[]): void {
-    const mockFs = {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        stat: jest.fn<any>().mockImplementation(async (uri: vscode.Uri) => {
-            if (existingFiles.some((f) => uri.fsPath.endsWith(f))) {
-                return Promise.resolve({} as vscode.FileStat);
-            }
-            return Promise.reject(new Error('Not found'));
-        }),
-    };
-    Object.defineProperty(vscode.workspace, 'fs', { value: mockFs, configurable: true });
-}
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const fs = require('fs') as typeof import('fs');
 
 describe('Bazel Workspace Detector', () => {
     let mockConfig: vscode.WorkspaceConfiguration;
@@ -78,7 +58,7 @@ describe('Bazel Workspace Detector', () => {
             expect(result).toBeUndefined();
         });
 
-        test('returns workspace root when MODULE.bazel exists', async () => {
+        test('returns workspace root when MODULE.bazel exists at root', async () => {
             await mockConfig.update('dotnet.bazel.enabled', true);
 
             const workspaceFolder = {
@@ -87,17 +67,36 @@ describe('Bazel Workspace Detector', () => {
                 index: 0,
             };
             jest.replaceProperty(vscode.workspace, 'workspaceFolders', [workspaceFolder]);
-
-            const restoreJoinPath = mockJoinPath();
-            mockFsStat(['MODULE.bazel']);
+            (fs.existsSync as jest.Mock).mockImplementation((p) => {
+                return String(p) === '/my/workspace/MODULE.bazel';
+            });
 
             const result = await detectBazelWorkspace();
             expect(result).toEqual('/my/workspace');
-
-            restoreJoinPath();
         });
 
-        test('returns workspace root when WORKSPACE file exists (no MODULE.bazel)', async () => {
+        test('returns ancestor root when MODULE.bazel is in parent directory', async () => {
+            await mockConfig.update('dotnet.bazel.enabled', true);
+
+            // User opened a subfolder like /my/workspace/src/libraries/System.Collections
+            const workspaceFolder = {
+                uri: {
+                    fsPath: '/my/workspace/src/libraries/System.Collections',
+                    path: '/my/workspace/src/libraries/System.Collections',
+                } as vscode.Uri,
+                name: 'System.Collections',
+                index: 0,
+            };
+            jest.replaceProperty(vscode.workspace, 'workspaceFolders', [workspaceFolder]);
+            (fs.existsSync as jest.Mock).mockImplementation((p) => {
+                return String(p) === '/my/workspace/MODULE.bazel';
+            });
+
+            const result = await detectBazelWorkspace();
+            expect(result).toEqual('/my/workspace');
+        });
+
+        test('returns workspace root when WORKSPACE file exists', async () => {
             await mockConfig.update('dotnet.bazel.enabled', true);
 
             const workspaceFolder = {
@@ -106,15 +105,12 @@ describe('Bazel Workspace Detector', () => {
                 index: 0,
             };
             jest.replaceProperty(vscode.workspace, 'workspaceFolders', [workspaceFolder]);
-
-            const restoreJoinPath = mockJoinPath();
-            // Only WORKSPACE exists (ends with '/WORKSPACE', not '.bazel')
-            mockFsStat(['/WORKSPACE']);
+            (fs.existsSync as jest.Mock).mockImplementation((p) => {
+                return String(p) === '/my/workspace/WORKSPACE';
+            });
 
             const result = await detectBazelWorkspace();
             expect(result).toEqual('/my/workspace');
-
-            restoreJoinPath();
         });
 
         test('returns undefined when no Bazel marker files exist', async () => {
@@ -126,14 +122,42 @@ describe('Bazel Workspace Detector', () => {
                 index: 0,
             };
             jest.replaceProperty(vscode.workspace, 'workspaceFolders', [workspaceFolder]);
-
-            const restoreJoinPath = mockJoinPath();
-            mockFsStat([]); // No files exist
+            (fs.existsSync as jest.Mock).mockReturnValue(false);
 
             const result = await detectBazelWorkspace();
             expect(result).toBeUndefined();
+        });
+    });
 
-            restoreJoinPath();
+    describe('findBazelPackageForFile', () => {
+        test('finds package at same directory as file', () => {
+            (fs.existsSync as jest.Mock).mockImplementation((p) => {
+                return String(p) === '/repo/src/lib/BUILD.bazel';
+            });
+            const result = findBazelPackageForFile('/repo/src/lib/Foo.cs', '/repo');
+            expect(result).toEqual('//src/lib');
+        });
+
+        test('walks up to parent directory', () => {
+            (fs.existsSync as jest.Mock).mockImplementation((p) => {
+                return String(p) === '/repo/src/BUILD.bazel';
+            });
+            const result = findBazelPackageForFile('/repo/src/lib/sub/Foo.cs', '/repo');
+            expect(result).toEqual('//src');
+        });
+
+        test('returns // for root package', () => {
+            (fs.existsSync as jest.Mock).mockImplementation((p) => {
+                return String(p) === '/repo/BUILD.bazel';
+            });
+            const result = findBazelPackageForFile('/repo/Foo.cs', '/repo');
+            expect(result).toEqual('//');
+        });
+
+        test('returns undefined when no BUILD file found', () => {
+            (fs.existsSync as jest.Mock).mockReturnValue(false);
+            const result = findBazelPackageForFile('/repo/src/Foo.cs', '/repo');
+            expect(result).toBeUndefined();
         });
     });
 
@@ -144,11 +168,10 @@ describe('Bazel Workspace Detector', () => {
             expect(settings.config).toBeUndefined();
             expect(settings.targets).toEqual(['//...']);
             expect(settings.startupFlags).toEqual([]);
+            expect(settings.loadingStrategy).toEqual('onDemand');
         });
 
         test('returns custom bazel path', async () => {
-            // getBazelSettings reads from "dotnet.bazel" section
-            // The mock getConfiguration ignores the section and returns the same config object
             await mockConfig.update('path', 'custom-bazel');
             const settings = getBazelSettings();
             expect(settings.bazelPath).toEqual('custom-bazel');
@@ -176,6 +199,12 @@ describe('Bazel Workspace Detector', () => {
             await mockConfig.update('config', '');
             const settings = getBazelSettings();
             expect(settings.config).toBeUndefined();
+        });
+
+        test('returns custom loading strategy', async () => {
+            await mockConfig.update('loadingStrategy', 'eager');
+            const settings = getBazelSettings();
+            expect(settings.loadingStrategy).toEqual('eager');
         });
     });
 });

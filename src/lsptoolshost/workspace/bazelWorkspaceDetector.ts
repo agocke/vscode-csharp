@@ -4,10 +4,16 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as path from 'path';
+
+const bazelWorkspaceMarkers = ['MODULE.bazel', 'WORKSPACE.bazel', 'WORKSPACE'];
 
 /**
- * Detects whether the current workspace is a Bazel workspace by looking for
- * MODULE.bazel or WORKSPACE files at the workspace root.
+ * Detects whether the current workspace is (or is inside) a Bazel workspace.
+ * First checks the VS Code workspace root for Bazel markers, then walks up
+ * the filesystem to find an ancestor Bazel workspace root.
+ * Returns the Bazel workspace root path (which may be above the opened folder).
  */
 export async function detectBazelWorkspace(): Promise<string | undefined> {
     const bazelEnabled = vscode.workspace.getConfiguration().get<boolean>('dotnet.bazel.enabled', false);
@@ -22,23 +28,43 @@ export async function detectBazelWorkspace(): Promise<string | undefined> {
         return undefined;
     }
 
-    // Check the first workspace folder for Bazel workspace markers
-    const workspaceRoot = workspaceFolders[0].uri.fsPath;
-    console.log(`[Bazel] Checking workspace root: ${workspaceRoot}`);
+    const openedFolder = workspaceFolders[0].uri.fsPath;
+    console.log(`[Bazel] Checking for Bazel workspace from: ${openedFolder}`);
 
-    const bazelMarkers = ['MODULE.bazel', 'WORKSPACE.bazel', 'WORKSPACE'];
-    for (const marker of bazelMarkers) {
-        const markerUri = vscode.Uri.joinPath(workspaceFolders[0].uri, marker);
-        try {
-            await vscode.workspace.fs.stat(markerUri);
-            console.log(`[Bazel] Found marker: ${marker}`);
-            return workspaceRoot;
-        } catch {
-            // File doesn't exist, try next marker
-        }
+    // Check the opened folder first, then walk up to find the Bazel workspace root
+    const bazelRoot = findBazelWorkspaceRoot(openedFolder);
+    if (bazelRoot !== undefined) {
+        console.log(`[Bazel] Found Bazel workspace root: ${bazelRoot}`);
+        return bazelRoot;
     }
 
-    console.log('[Bazel] No Bazel workspace markers found');
+    console.log('[Bazel] No Bazel workspace root found');
+    return undefined;
+}
+
+/**
+ * Walks up the directory tree from startDir looking for MODULE.bazel,
+ * WORKSPACE.bazel, or WORKSPACE files. Returns the directory containing
+ * the marker, or undefined if none found.
+ */
+function findBazelWorkspaceRoot(startDir: string): string | undefined {
+    let dir = path.resolve(startDir);
+    let parent = path.dirname(dir);
+
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+        for (const marker of bazelWorkspaceMarkers) {
+            if (fs.existsSync(path.join(dir, marker))) {
+                return dir;
+            }
+        }
+        if (parent === dir) {
+            break;
+        }
+        dir = parent;
+        parent = path.dirname(dir);
+    }
+
     return undefined;
 }
 
@@ -68,9 +94,6 @@ export function getBazelSettings(): {
  * package path relative to the workspace root (e.g., "//src/libraries/System.Collections").
  */
 export function findBazelPackageForFile(filePath: string, workspaceRoot: string): string | undefined {
-    const path = require('path') as typeof import('path');
-    const fs = require('fs') as typeof import('fs');
-
     let dir = path.dirname(filePath);
     const normalizedRoot = path.resolve(workspaceRoot);
 
