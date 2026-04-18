@@ -526,6 +526,11 @@ export class RoslynLanguageServer {
         if (this._languageClient.isRunning()) {
             if (this._bazelWorkspaceRoot !== undefined) {
                 const bazelSettings = getBazelSettings();
+                this._channel.info(
+                    `Sending bazel/openWorkspace notification for: ${
+                        this._bazelWorkspaceRoot
+                    } (targets: ${bazelSettings.targets.join(', ')})`
+                );
                 await this._languageClient.sendNotification(RoslynProtocol.OpenBazelWorkspaceNotification.type, {
                     workspaceRoot: this._bazelWorkspaceRoot,
                     bazelPath: bazelSettings.bazelPath,
@@ -580,11 +585,14 @@ export class RoslynLanguageServer {
 
     private async openDefaultSolutionOrProjects(): Promise<void> {
         // Check for Bazel workspace first (opt-in via dotnet.bazel.enabled)
+        this._channel.info('Checking for Bazel workspace...');
         const bazelWorkspaceRoot = await detectBazelWorkspace();
         if (bazelWorkspaceRoot !== undefined) {
+            this._channel.info(`Detected Bazel workspace at: ${bazelWorkspaceRoot}`);
             await this.openBazelWorkspace(bazelWorkspaceRoot);
             return;
         }
+        this._channel.info('No Bazel workspace detected, falling back to solution/project discovery.');
 
         // If Dev Kit isn't installed, then we are responsible for picking the solution to open, assuming the user hasn't explicitly
         // disabled it.

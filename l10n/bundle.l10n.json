@@ -150,6 +150,7 @@
   "Do not show for this workspace": "Do not show for this workspace",
   "Test run already in progress": "Test run already in progress",
   "Server stopped": "Server stopped",
+  "Bazel Workspace": "Bazel Workspace",
   "Workspace projects": "Workspace projects",
   "Your workspace has multiple Visual Studio Solution files; please select one to get full IntelliSense.": "Your workspace has multiple Visual Studio Solution files; please select one to get full IntelliSense.",
   "Choose": "Choose",
