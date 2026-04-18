@@ -1611,6 +1611,19 @@
             "default": false,
             "description": "Enable Bazel workspace support. When enabled, the extension will look for Bazel workspaces (MODULE.bazel/WORKSPACE) and load C# projects from Bazel build targets instead of MSBuild."
           },
+          "dotnet.bazel.loadingStrategy": {
+            "type": "string",
+            "default": "onDemand",
+            "enum": [
+              "onDemand",
+              "eager"
+            ],
+            "enumDescriptions": [
+              "Load Bazel packages on demand as files are opened. Best for large repositories.",
+              "Load all Bazel C# targets on startup. Best for small repositories."
+            ],
+            "description": "Controls how Bazel C# targets are loaded into the workspace."
+          },
           "dotnet.bazel.path": {
             "type": "string",
             "default": "bazel",

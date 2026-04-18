@@ -50,6 +50,7 @@ export function getBazelSettings(): {
     config: string | undefined;
     targets: string[];
     startupFlags: string[];
+    loadingStrategy: string;
 } {
     const config = vscode.workspace.getConfiguration('dotnet.bazel');
     return {
@@ -57,5 +58,35 @@ export function getBazelSettings(): {
         config: config.get<string>('config') || undefined,
         targets: config.get<string[]>('targets', ['//...']),
         startupFlags: config.get<string[]>('startupFlags', []),
+        loadingStrategy: config.get<string>('loadingStrategy', 'onDemand'),
     };
+}
+
+/**
+ * Given a file path inside a Bazel workspace, walks up the directory tree
+ * to find the nearest BUILD.bazel or BUILD file and returns the Bazel
+ * package path relative to the workspace root (e.g., "//src/libraries/System.Collections").
+ */
+export function findBazelPackageForFile(filePath: string, workspaceRoot: string): string | undefined {
+    const path = require('path') as typeof import('path');
+    const fs = require('fs') as typeof import('fs');
+
+    let dir = path.dirname(filePath);
+    const normalizedRoot = path.resolve(workspaceRoot);
+
+    while (dir.startsWith(normalizedRoot)) {
+        for (const buildFile of ['BUILD.bazel', 'BUILD']) {
+            if (fs.existsSync(path.join(dir, buildFile))) {
+                const relative = path.relative(normalizedRoot, dir);
+                return relative === '' ? '//' : `//${relative}`;
+            }
+        }
+        const parent = path.dirname(dir);
+        if (parent === dir) {
+            break;
+        }
+        dir = parent;
+    }
+
+    return undefined;
 }

@@ -345,12 +345,23 @@ export interface OpenBazelWorkspaceParams {
     config?: string;
     targets?: string[];
     startupFlags?: string[];
+    loadingStrategy?: string;
 }
 
 export namespace OpenBazelWorkspaceNotification {
     export const method = 'bazel/openWorkspace';
     export const messageDirection: MessageDirection = MessageDirection.clientToServer;
     export const type = new NotificationType<OpenBazelWorkspaceParams>(method);
+}
+
+export interface LoadBazelPackageParams {
+    packagePath: string;
+}
+
+export namespace LoadBazelPackageNotification {
+    export const method = 'bazel/loadPackage';
+    export const messageDirection: MessageDirection = MessageDirection.clientToServer;
+    export const type = new NotificationType<LoadBazelPackageParams>(method);
 }
 
 export namespace BuildOnlyDiagnosticIdsRequest {

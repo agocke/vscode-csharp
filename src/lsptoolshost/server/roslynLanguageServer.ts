@@ -53,7 +53,7 @@ import { TelemetryEventNames } from '../../shared/telemetryEventNames';
 import { getProfilingEnvVars } from '../logging/profiling';
 import { getServerPath } from '../activate';
 import { UriConverter } from '../utils/uriConverter';
-import { detectBazelWorkspace, getBazelSettings } from '../workspace/bazelWorkspaceDetector';
+import { detectBazelWorkspace, getBazelSettings, findBazelPackageForFile } from '../workspace/bazelWorkspaceDetector';
 import { ProjectContextFeature } from '../projectContext/projectContextFeature';
 
 // Flag indicating if C# Devkit was installed the last time we activated.
@@ -83,6 +83,9 @@ export class RoslynLanguageServer {
 
     /** The Bazel workspace root, if we opened a Bazel workspace instead of a solution. */
     private _bazelWorkspaceRoot: string | undefined;
+
+    /** Tracks which Bazel packages have already been requested for loading to avoid duplicates. */
+    private _loadedBazelPackages: Set<string> = new Set();
 
     public readonly _onAutoInsertFeature: OnAutoInsertFeature;
     public readonly _projectContextFeature: ProjectContextFeature;
@@ -519,7 +522,67 @@ export class RoslynLanguageServer {
         this._solutionFile = undefined;
         this._projectFiles = [];
         this._bazelWorkspaceRoot = workspaceRoot;
+        this._loadedBazelPackages.clear();
         await this.sendOpenSolutionAndProjectsNotifications();
+
+        // In onDemand mode, load packages for already-open .cs files
+        const bazelSettings = getBazelSettings();
+        if (bazelSettings.loadingStrategy === 'onDemand') {
+            this.registerBazelOnDemandLoading();
+        }
+    }
+
+    /**
+     * Registers handlers to load Bazel packages on demand when .cs files are opened.
+     * Also scans already-open documents.
+     */
+    private registerBazelOnDemandLoading(): void {
+        if (this._bazelWorkspaceRoot === undefined) {
+            return;
+        }
+
+        // Load packages for already-open .cs files
+        for (const doc of vscode.workspace.textDocuments) {
+            if (doc.languageId === 'csharp' && doc.uri.scheme === 'file') {
+                this.loadBazelPackageForFile(doc.uri.fsPath);
+            }
+        }
+
+        // Watch for newly opened .cs files
+        vscode.workspace.onDidOpenTextDocument((doc) => {
+            if (this._bazelWorkspaceRoot !== undefined && doc.languageId === 'csharp' && doc.uri.scheme === 'file') {
+                this.loadBazelPackageForFile(doc.uri.fsPath);
+            }
+        });
+    }
+
+    /**
+     * Given a .cs file path, finds the owning Bazel package and sends a
+     * bazel/loadPackage notification if not already loaded.
+     */
+    private loadBazelPackageForFile(filePath: string): void {
+        if (this._bazelWorkspaceRoot === undefined) {
+            return;
+        }
+
+        const packagePath = findBazelPackageForFile(filePath, this._bazelWorkspaceRoot);
+        if (packagePath === undefined) {
+            this._channel.debug(`No Bazel package found for file: ${filePath}`);
+            return;
+        }
+
+        if (this._loadedBazelPackages.has(packagePath)) {
+            return;
+        }
+
+        this._loadedBazelPackages.add(packagePath);
+        this._channel.info(`Loading Bazel package: ${packagePath} (triggered by ${path.basename(filePath)})`);
+
+        if (this._languageClient.isRunning()) {
+            void this._languageClient.sendNotification(RoslynProtocol.LoadBazelPackageNotification.type, {
+                packagePath: packagePath,
+            });
+        }
     }
 
     private async sendOpenSolutionAndProjectsNotifications(): Promise<void> {
@@ -527,9 +590,9 @@ export class RoslynLanguageServer {
             if (this._bazelWorkspaceRoot !== undefined) {
                 const bazelSettings = getBazelSettings();
                 this._channel.info(
-                    `Sending bazel/openWorkspace notification for: ${
-                        this._bazelWorkspaceRoot
-                    } (targets: ${bazelSettings.targets.join(', ')})`
+                    `Sending bazel/openWorkspace notification for: ${this._bazelWorkspaceRoot} (strategy: ${
+                        bazelSettings.loadingStrategy
+                    }, targets: ${bazelSettings.targets.join(', ')})`
                 );
                 await this._languageClient.sendNotification(RoslynProtocol.OpenBazelWorkspaceNotification.type, {
                     workspaceRoot: this._bazelWorkspaceRoot,
@@ -537,6 +600,7 @@ export class RoslynLanguageServer {
                     config: bazelSettings.config,
                     targets: bazelSettings.targets,
                     startupFlags: bazelSettings.startupFlags,
+                    loadingStrategy: bazelSettings.loadingStrategy,
                 });
             } else if (this._solutionFile !== undefined) {
                 const protocolUri = this._languageClient.clientOptions.uriConverters!.code2Protocol(this._solutionFile);
